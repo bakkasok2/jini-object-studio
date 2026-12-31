@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const {min,max,abs,ceil,floor}=Math;
-  function split(c,{mask,plane,photo,refined},cells=[]){
+  function split(c,{mask,plane,photo,refined,graphic},cells=[]){
     const w=c.width,h=c.height,n=w*h;
     if(!n||mask?.length!==n||(plane&&plane.length!==4*n))
       throw Error('개체 마스크와 슬라이드 크기가 다릅니다.');
@@ -94,6 +94,35 @@
       }
     }
     if(refined)ObjectDetail.edge(src,bg,ids,halo,mask,w,h,cells,replacement);
+    if(graphic&&halo){
+      // Reconstruct a continuous backing through the spokes rather than
+      // sampling the shadow cast immediately alongside each tooth.
+      const {nodes,r,bg:field,box:[l,t,right,bottom]}=graphic;
+      let id=0;
+      for(let y=t;y<bottom&&!id;y++)for(let x=l;x<right;x++){
+        const i=y*w+x;if(mask[i]===1&&ids[i]){id=ids[i];break}
+      }
+      if(id)for(let y=t;y<bottom;y++)for(let x=l;x<right;x++){
+        const i=y*w+x,k=4*i;
+        if(ids[i]&&ids[i]!==id)continue;
+        let d=Infinity;
+        for(const o of nodes)d=min(d,(x-o.x)**2+(y-o.y)**2);
+        const center=Math.abs(x-(l+right)*.5)<r*.54&&Math.abs(y-(t+bottom)*.5)<r*1.72;
+        const mix=mask[i]===1?1:ids[i]===id?min(1,halo[i]/120):center?1:max(0,min(1,(.98-Math.sqrt(d)/r)*7));
+        if(!mix)continue;
+        let diff=0;
+        for(let j=0;j<3;j++){
+          const delta=field[j]-src[k+j];
+          diff=max(diff,abs(delta));
+          const strength=mask[i]===1||ids[i]===id?1:.35;
+          bg[k+j]=src[k+j]+mix*strength*(delta>0?min(delta,Math.round(src[k+j]*.45)):delta)
+        }
+        if(!ids[i]&&diff*mix<8){bg.set(src.subarray(k,k+3),k);continue}
+        ids[i]=id;
+        const opacity=mask[i]===1?(halo[i]||255):max(halo[i],min(140,diff*.72)*mix);
+        halo[i]=max(1,Math.round(opacity))
+      }
+    }
     const objects=ops.separate(src,bg,ids,w,h,'object',true,halo);
     const background=ops.canvas(w,h,bg);
     // 실제 브라우저의 알파 합성 및 양자화까지 포함해 원본과 비교한다.

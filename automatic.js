@@ -110,8 +110,8 @@ function candidate(mask,W,H,prompt,quality){
  for(let y=0;y<h;y++)data.set(mask.subarray((t+y)*W+l,(t+y)*W+l+w),y*w);
  return {x:l,y:t,w,h,count,data,cluster:prompt.cluster,score:quality+.22*stable/count+(prompt.box?.length?.08:0)}
 }
-async function find(c,cells,status){
- const W=c.width,H=c.height,bag=[],seeds=proposals(c,cells);
+async function find(c,cells,status,seeds=proposals(c,cells)){
+ const W=c.width,H=c.height,bag=[];
  for(let j=0;j<seeds.length;j++){
   const prompt=seeds[j],pt=prompt.points[0];
   if(pt&&!prompt.ring&&bag.some(a=>pt[0]>=a.x&&pt[0]<a.x+a.w&&pt[1]>=a.y&&pt[1]<a.y+a.h&&a.data[(pt[1]-a.y)*a.w+pt[0]-a.x]))continue;
@@ -136,6 +136,9 @@ function combine(bag,W,H){
   for(let y=0;y<a.h;y++)for(let x=0;x<a.w;x++)if(a.data[y*a.w+x]&&!ids[offset+y*W+x])ids[offset+y*W+x]=id
  }
  return {mask:ids,photo:true,count:id}
+}
+function outside([x,y,r,b],[l,t,right,bottom]){
+ return max(0,min(right,r)-max(l,x))*max(0,min(bottom,b)-max(t,y))<.09*(r-x)*(b-y)
 }
 async function separate(s,status){
  let added=0;
@@ -167,10 +170,29 @@ async function separate(s,status){
     s.trace.push(m.kind+' · '+m.count+'개 영역 계획');
     status(m.kind+' · '+m.count+'개 영역 분리')
    }
-   if(!m?.count&&!unavailable)try{
-    const bag=await find(c,cells,status);
-    if(bag.length){status("전체 윤곽과 부분 후보 비교");m=ObjectDetail.group(combine(ObjectDetail.select(bag,c),W,H),c,cells)}
-   }catch(e){stop();unavailable=true;s.warnings.push('AI 탐색 실패 · 색상 분석으로 전환 · '+e.message)}
+   if(!m?.count){
+    status('반복 구조와 연결 범위 계획');
+    const seeds=proposals(c,cells);
+    try{m=AssemblyGraph.plan(seeds,pixels,W,H,cells)}catch(e){s.trace.push('반복 구조 보류 · '+e.message)}
+    if(m)s.trace.push('원형 구조 그래프 · 네 축과 외곽을 한 개체로 통합');
+    if(!unavailable)try{
+     // An assembly owns all of its interior, including holes. Do not
+     // rediscover its spokes or let a competing box trim its silhouette.
+     const remaining=m?seeds.filter(a=>a.box&&outside(a.box,m.box)):seeds;
+     const bag=await find(c,cells,status,remaining);
+     if(bag.length){
+      status("전체 윤곽과 부분 후보 비교");
+      const keep=ObjectDetail.select(bag,c);
+      const free=m?keep.filter(a=>outside([a.x,a.y,a.x+a.w,a.y+a.h],m.box)&&a.count>W*H*.014):keep;
+      const other=ObjectDetail.group(combine(free,W,H),c,cells);
+      if(!m)m=other;
+      else if(other.count){
+       for(let i=0;i<other.mask.length;i++)if(other.mask[i]&&!m.mask[i])m.mask[i]=other.mask[i]+1;
+       m.count+=other.count; m.kind='그림 묶음'
+      }
+     }
+    }catch(e){stop();unavailable=true;s.warnings.push('AI 탐색 실패 · 색상 분석으로 전환 · '+e.message)}
+   }
    status('배경 복원 및 개체 재합성 검사');
    if(!m?.count)m=JiniMasks.plan(c,cells);
    const protectedCells=m.kind?cells.filter(b=>b.w*b.h<W*H*.016&&cells.length>=6):cells;

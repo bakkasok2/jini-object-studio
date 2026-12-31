@@ -55,7 +55,18 @@ function select(bag,c){
   for(const b of keep){
    if(b===a||b.w*b.h<a.w*a.h*1.28||b.w*b.h>a.w*a.h*20||b.rank<a.rank-.35)continue;
    const dx=min(a.x+a.w,b.x+b.w)-max(a.x,b.x),dy=min(a.y+a.h,b.y+b.h)-max(a.y,b.y);
-   if(dx>0&&dy>0&&dx*dy>a.w*a.h*.89&&b.count>b.w*b.h*.41)best=max(best,.32)
+   if(dx<=0||dy<=0||dx*dy<a.w*a.h*.83||b.count<b.w*b.h*.35)continue;
+   // Directed containment: require real common pixels, not just nested boxes.
+   let covered=0,sampled=0;
+   const stride=max(1,floor(min(a.w,a.h)/90));
+   for(let y=0;y<a.h;y+=stride)for(let x=0;x<a.w;x+=stride){
+    if(!a.data[y*a.w+x])continue;
+    sampled++;
+    const u=x+a.x-b.x,v=y+a.y-b.y;
+    if(u>=0&&v>=0&&u<b.w&&v<b.h&&b.data[v*b.w+u])covered++
+   }
+   if(sampled&&covered/sampled>.80&&b.count>a.count*1.22)best=max(best,.39)
+   else if(sampled&&covered/sampled>.60)best=max(best,.18)
   }
   a.score=a.rank-best
  }
