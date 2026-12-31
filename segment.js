@@ -373,7 +373,7 @@
         const i=j*w+k,s=i*4;
         if(mask[i]!==id)continue;
         const dist=delta(src,base,s);
-        if(dist===0&&soft)continue;
+        if(dist===0&&soft&&!halo?.[i])continue;
         let a=1;
         if(soft&&(halo?.[i]||type==='text'||i<w||i>=n-w||mask[i-1]!==id||mask[i+1]!==id||mask[i-w]!==id||mask[i+w]!==id)){
           let high=dist;

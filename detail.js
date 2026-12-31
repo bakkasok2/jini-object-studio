@@ -76,7 +76,7 @@ function branches(m,c){
  if(neutral<n*.38||green<n*.001||green>n*.11)return;
  for(let i=0;i<n;i++){
   const k=4*i,r=p[k],g=p[k+1],b=p[k+2],x=i%w;
-  if(core[i]||g<180&&g>=r-6&&g>b+7||g<158&&g>b+35&&r-g<26){ok[i]=1;continue}
+  if(core[i]||g<180&&g>=r-6&&g>b+7||g<158&&g>b+40&&r-g<26){ok[i]=1;continue}
   if(g>194||g-b<10||r-g>11&&g-b<33)continue;
   for(const step of [1,w]){
    if(step===1&&(x<d||x+d>=w))continue;
@@ -112,7 +112,17 @@ function branches(m,c){
    if(size<cnt*2)related.add(v)
   }
   if(related.size)for(let i=0;i<n;i++)if(related.has(ids[i]))ids[i]=id;
-  for(let k=0;k<tail;k++)if(!ids[queue[k]])ids[queue[k]]=id
+  for(let k=0;k<tail;k++)if(!ids[queue[k]])ids[queue[k]]=id;
+  // Exclude diffuse warm shadows on a pale surface, keeping thin ridges.
+  if(tail>area*.35||area<n*.025||hits<tail*.32)continue;
+  let owned=0;
+  for(let i=0;i<n&&owned<=tail*1.35;i++)if(ids[i]===id)owned++;
+  if(owned>tail*1.35)continue;
+  for(let y=t;y<=b;y++)for(let x=l;x<=r;x++){
+   const i=y*w+x,k=4*i,g=p[k+1];
+   if(ids[i]!==id||ok[i]||p[k]-g<7||g-p[k+2]>40||g<80)continue;
+   if(x>d&&x<w-d&&y>d&&y<h-d&&min(p[k+1-4*d],p[k+1+4*d])<g+16&&min(p[k+1-4*w*d],p[k+1+4*w*d])<g+16)ids[i]=0
+  }
  }
 }
 function group(m,c){
@@ -163,7 +173,7 @@ function group(m,c){
  }
  // Remove disconnected flecks without clipping thin, connected contours.
  const sizes=new Map(),labels=PixelOps.components(ids,w,h,1,n,a=>sizes.set(a.id,a.count));
- for(let i=0;i<n;i++)if(ids[i]&&sizes.get(labels[i])<max(5,n*.000024))ids[i]=0;
+ for(let i=0;i<n;i++)if(ids[i]&&sizes.get(labels[i])<max(12,min(96,n*.000065)))ids[i]=0;
  const holes=Uint8Array.from(ids,v=>v?0:1);
  PixelOps.components(holes,w,h,1,n*.00028,(a,list)=>{
   if(a.x<1||a.y<1||a.r>=w||a.b>=h)return;
@@ -175,34 +185,76 @@ function group(m,c){
  });
  m.refined=true;return m
 }
-// Joint bilateral matte restricted to a narrow band at the source resolution.
-// A pale background pixel must not become an opaque rim around a dark object.
+// Estimate coverage and edge color separately. The compositing identity
+// alone cannot distinguish a clean transparent edge from a paper-colored rim.
 function edge(src,bg,ids,halo,mask,w,h,cells,replacement){
  const n=w*h,r=max(3,min(6,round(min(w,h)*.005)));
- const protectedArea=new Uint8Array(n);
- for(const a of cells)for(let y=max(0,floor(a.y)-3);y<min(h,a.y+a.h+3);y++)protectedArea.fill(1,y*w+max(0,floor(a.x)-3),y*w+min(w,ceil(a.x+a.w)+3));
- const inside=Uint8Array.from(ids,(v,i)=>v&&mask[i]&&!protectedArea[i]?1:0);
+ const alpha=new Float32Array(n).fill(1);
+ const owner=Uint16Array.from(ids,(v,i)=>mask[i]?v:0);
  const band=new Uint8Array(n),steps=[];
- for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++)if(x*x+y*y<=r*r)steps.push([x,y,Math.exp(-2*(x*x+y*y)/(r*r))]);
- for(let i=0;i<n;i++)if(inside[i]&&(!inside[i-1]||!inside[i+1]||!inside[i-w]||!inside[i+w])){
+ for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){
+  const d=(x*x+y*y)/(r*r);
+  if(d<=1)steps.push([x,y,Math.exp(-4.5*d),Math.exp(-2*d)])
+ }
+ for(let i=0;i<n;i++)if(owner[i]&&(owner[i-1]!==owner[i]||owner[i+1]!==owner[i]||owner[i-w]!==owner[i]||owner[i+w]!==owner[i])){
   const x=i%w,y=floor(i/w);
   for(let j=max(0,y-r);j<=min(h-1,y+r);j++)band.fill(1,j*w+max(0,x-r),j*w+min(w,x+r+1))
  }
+ // Estimate foreground from interior samples, not from the edge pixel itself.
  for(let i=0;i<n;i++)if(ids[i]&&band[i]){
-  const x=i%w,y=floor(i/w),k=4*i;
-  let fg=0,all=0;
-  for(const [dx,dy,weight] of steps){
+  const x=i%w,y=floor(i/w),k=4*i,id=ids[i];
+  let all=0,fg=0,fr=0,fG=0,fb=0,br=0,bG=0,bb=0,fs=0,bs=0;
+  for(const [dx,dy,g,v] of steps){
    if(x+dx<0||x+dx>=w||y+dy<0||y+dy>=h)continue;
    const j=i+dy*w+dx,z=4*j;
-   const d=abs(src[k]-src[z])+abs(src[k+1]-src[z+1])+abs(src[k+2]-src[z+2]);
-   const v=weight/(1+d*d/3200);
-   all+=v;if(inside[j]&&ids[j]===ids[i])fg+=v
+   all+=g;
+   if(owner[j]===id){
+    fg+=g;
+    if(j===i)continue;
+    const a=owner[j-1]===id&&owner[j+1]===id&&owner[j-w]===id&&owner[j+w]===id?v:v*.16;
+    fs+=a;fr+=src[z]*a;fG+=src[z+1]*a;fb+=src[z+2]*a
+   }else if(!owner[j]&&j!==i){
+    bs+=v;br+=src[z]*v;bG+=src[z+1]*v;bb+=src[z+2]*v
+   }
   }
-  const t=min(1,max(0,(fg/all-.18)/.64)),a=round(255*t*t*(3-2*t));
-  if(!a)ids[i]=0;
-  halo[i]=a;
-  for(let q=k;q<k+3;q++)bg[q]=src[q]+a/255*(replacement[q]-src[q])
+  if(!bs){alpha[i]=owner[i]?1:0;continue}
+  if(!fs){alpha[i]=0;continue}
+  fr/=fs;fG/=fs;fb/=fs;br/=bs;bG/=bs;bb/=bs;
+  const dr=fr-br,dg=fG-bG,db=fb-bb,d2=dr*dr+dg*dg+db*db;
+  const projection=max(0,min(1,((src[k]-br)*dr+(src[k+1]-bG)*dg+(src[k+2]-bb)*db)/(d2+1)));
+  const shape=fg/all,confidence=d2/(d2+1500);
+  let a=shape+confidence*(projection-shape)*.44;
+  a=max(0,min(1,(a-.10)/.82));
+  if(!owner[i])a=min(a,shape*1.45);
+  alpha[i]=a
  }
+ for(let i=0;i<n;i++)if(ids[i]&&band[i]){
+  const k=i*4,x=i%w,id=ids[i];
+  let sum=0,weights=0,f0=0,f1=0,f2=0,den=0;
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+   const j=i+dy*w+dx;
+   if(j<0||j>=n||x+dx<0||x+dx>=w)continue;
+   const g=(dx?1:3)*(dy?1:3);
+   weights+=g;
+   if(ids[j]!==id)continue;
+   sum+=g*alpha[j];
+   const weight=g*alpha[j]**3;
+   f0+=weight*src[4*j];f1+=weight*src[4*j+1];f2+=weight*src[4*j+2];den+=weight
+  }
+  let a=min(1,max(0,(.78*sum/weights+.22*alpha[i]-.072)/.856));
+  if(a<.04){halo[i]=0;bg.set(src.subarray(k,k+3),k);continue}
+  if(a>.97){halo[i]=255;bg.set(replacement.subarray(k,k+3),k);continue}
+  halo[i]=round(255*a);a=halo[i]/255;
+  // Choose a feasible backing color for the desired foreground and opacity.
+  // PixelOps then solves the inverse equation at full resolution.
+  for(let q=0;q<3;q++){
+   const p=k+q,f=(q===0?f0:q===1?f1:f2)/den;
+   const clean=src[p]+(f-src[p])*min(1,1.45*(1-a));
+   const backing=(src[p]-a*clean)/(1-a);
+   bg[p]=backing+(replacement[p]-backing)*max(0,(a-.65)/.35)
+  }
+ }
+ for(let i=0;i<n;i++)if(band[i]&&!halo[i])ids[i]=0;
 }
 window.ObjectDetail={edge,clusters,select,group};
 })();
