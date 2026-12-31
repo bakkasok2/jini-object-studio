@@ -5,7 +5,7 @@ let worker,unavailable=false;
 function stop(){worker?.terminate();worker=null}
 function reset(){stop();unavailable=false}
 async function call(message,status,timeout=100000){
- worker??=new Worker('object-worker.js?v=auto1');
+ worker??=new Worker('object-worker.js?v=auto14');
  return new Promise((resolve,reject)=>{
   const handle=setTimeout(()=>{stop();reject(Error('개체 분석 시간 초과'))},timeout);
   worker.onerror=e=>{clearTimeout(handle);reject(Error('개체 모델 실행 오류'))};
@@ -94,7 +94,8 @@ function proposals(c,cells){
   rings.push({x,y,radius,ring:radius/k,points:[[round(x/k),round(y/k),1]],box:[max(0,round((x-d)/k)),max(0,round((y-d)/k)),min(W-1,round((x+d)/k)),min(H-1,round((y+d)/k))]});
   if(rings.length>=8)break
  }
- return [...rings,...seeds.slice(0,18),...probes.sort((a,b)=>b.rank-a.rank).slice(0,22)]
+ const whole=ObjectDetail.clusters(edge,w,h,k,W,H);
+ return [...whole,...rings,...seeds.filter(s=>!whole.some(a=>a.box.every((v,i)=>abs(v-s.box[i])<W*.014))).slice(0,16),...probes.sort((a,b)=>b.rank-a.rank).slice(0,22)]
 }
 function candidate(mask,W,H,prompt,quality){
  const n=W*H;let l=W,t=H,r=0,b=0,count=0,stable=0;
@@ -107,16 +108,16 @@ function candidate(mask,W,H,prompt,quality){
  if(prompt.box&&count<(prompt.box[2]-prompt.box[0])*(prompt.box[3]-prompt.box[1])*.15)return;
  const data=new Uint8Array(w*h);
  for(let y=0;y<h;y++)data.set(mask.subarray((t+y)*W+l,(t+y)*W+l+w),y*w);
- return {x:l,y:t,w,h,count,data,score:quality+.22*stable/count+(prompt.box?.length?.08:0)}
+ return {x:l,y:t,w,h,count,data,cluster:prompt.cluster,score:quality+.22*stable/count+(prompt.box?.length?.08:0)}
 }
 async function find(c,cells,status){
  const W=c.width,H=c.height,bag=[],seeds=proposals(c,cells);
  for(let j=0;j<seeds.length;j++){
   const prompt=seeds[j],pt=prompt.points[0];
-  if(pt&&bag.some(a=>pt[0]>=a.x&&pt[0]<a.x+a.w&&pt[1]>=a.y&&pt[1]<a.y+a.h&&a.data[(pt[1]-a.y)*a.w+pt[0]-a.x]))continue;
+  if(pt&&!prompt.ring&&bag.some(a=>pt[0]>=a.x&&pt[0]<a.x+a.w&&pt[1]>=a.y&&pt[1]<a.y+a.h&&a.data[(pt[1]-a.y)*a.w+pt[0]-a.x]))continue;
   const show=()=>status('자동 개체 탐색 '+(j+1)+' / '+seeds.length);
   show();
-  const result=await call({...prompt,bitmap:j===0?await createImageBitmap(c):null},show);
+  const result=await call({...prompt,automatic:true,bitmap:j===0?await createImageBitmap(c):null},show);
   const a=candidate(result.mask,W,H,prompt,result.quality);if(!a)continue;
   if(prompt.ring&&min(a.w,a.h)>1.55*prompt.ring)a.score+=.45;
   bag.push(a)
@@ -168,7 +169,7 @@ async function separate(s,status){
    }
    if(!m?.count&&!unavailable)try{
     const bag=await find(c,cells,status);
-    if(bag.length)m=combine(bag.filter(a=>a.count>W*H*.005&&min(a.w,a.h)>min(W,H)*.062),W,H)
+    if(bag.length){status("전체 윤곽과 부분 후보 비교");m=ObjectDetail.group(combine(ObjectDetail.select(bag,c),W,H),c,cells)}
    }catch(e){stop();unavailable=true;s.warnings.push('AI 탐색 실패 · 색상 분석으로 전환 · '+e.message)}
    status('배경 복원 및 개체 재합성 검사');
    if(!m?.count)m=JiniMasks.plan(c,cells);

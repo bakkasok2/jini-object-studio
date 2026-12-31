@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const {min,max,abs,ceil,floor}=Math;
-  function split(c,{mask,plane,photo},cells=[]){
+  function split(c,{mask,plane,photo,refined},cells=[]){
     const w=c.width,h=c.height,n=w*h;
     if(!n||mask?.length!==n||(plane&&plane.length!==4*n))
       throw Error('개체 마스크와 슬라이드 크기가 다릅니다.');
@@ -66,7 +66,7 @@
     // 사진 속 그림자·안티앨리어싱을 별도의 부드러운 경계로 복원한다.
     let halo;
     if(!plane&&photo){
-      const radius=min(14,max(4,Math.round(min(w,h)*.012))),queue=new Int32Array(n);
+      const radius=refined?max(3,min(6,Math.round(min(w,h)*.005))):min(14,max(4,Math.round(min(w,h)*.012))),queue=new Int32Array(n);
       halo=new Uint8Array(n);
       const dist=new Uint8Array(n);
       for(const b of cells){
@@ -80,7 +80,7 @@
         if(d>=radius)continue;
         for(const j of [i-1,i+1,i-w,i+w]){
           if(j<0||j>=n||ids[j]||dist[j]||abs(i%w-j%w)>1)continue;
-          ids[j]=ids[i];dist[j]=d;queue[tail++]=j;
+          ids[j]=ids[i];dist[j]=d;queue[tail++]=j;if(refined)continue;
           const t=max(0,(d/radius-.26)/.74),k=4*j;
           const darker=(replacement[k]+replacement[k+1]+replacement[k+2]-src[k]-src[k+1]-src[k+2])/3;
           const weight=(1-t*t*(3-2*t))*(d<2?1:max(0,min(1,(darker+3)/16)));
@@ -93,6 +93,7 @@
         }
       }
     }
+    if(refined)ObjectDetail.edge(src,bg,ids,halo,mask,w,h,cells,replacement);
     const objects=ops.separate(src,bg,ids,w,h,'object',true,halo);
     const background=ops.canvas(w,h,bg);
     // 실제 브라우저의 알파 합성 및 양자화까지 포함해 원본과 비교한다.

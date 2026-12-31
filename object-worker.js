@@ -53,7 +53,7 @@ function pixels(x,y,w,h,n,m){
  const c=new OffscreenCanvas(n,m),g=c.getContext('2d');g.drawImage(image,x,y,w,h,0,0,n,m);
  return g.getImageData(0,0,n,m).data
 }
-async function outline({bitmap,points,box,files}){
+async function outline({bitmap,points,box,files,automatic}){
  if(bitmap){image?.close();image=bitmap;W=image.width;H=image.height;embedding=null}
  if(!embedding){
   status('MobileSAM · 그림 분석 중');
@@ -71,7 +71,7 @@ async function outline({bitmap,points,box,files}){
  quality=out.iou_predictions.data[0];if(out.masks.data.length!==W*H)throw Error('마스크 크기가 다릅니다.');
  const mask=new Uint8ClampedArray(W*H);
  for(let i=0;i<mask.length;i++){
-  if(box&&(i%W<box[0]||i%W>box[2]||i/W<box[1]||Math.floor(i/W)>box[3]))continue;
+  if(box&&!automatic&&(i%W<box[0]||i%W>box[2]||i/W<box[1]||Math.floor(i/W)>box[3]))continue;
   const v=out.masks.data[i];mask[i]=v>0?Math.min(255,115+v*110):0
  }
  return mask
