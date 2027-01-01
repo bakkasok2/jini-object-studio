@@ -82,12 +82,12 @@ function branches(m,c){
  for(let i=0;i<n;i++){
   const k=4*i,r=p[k],g=p[k+1],b=p[k+2];
   if(r>145&&abs(r-g)<32&&abs(g-b)<40)neutral++;
-  if(g>r+2&&g>b+11&&g<184){core[i]=1;green++}
+  if(g>r+2&&g>b+11&&g<184&&(g<144||g>r+9&&g>b+24)){core[i]=1;green++}
  }
  if(neutral<n*.38||green<n*.001||green>n*.11)return;
  for(let i=0;i<n;i++){
   const k=4*i,r=p[k],g=p[k+1],b=p[k+2],x=i%w;
-  if(core[i]||g<180&&g>=r-6&&g>b+7||g<158&&g>b+40&&r-g<26){ok[i]=1;continue}
+  if(core[i]||g<144&&g>=r-6&&g>b+7||g<158&&g>b+40&&r-g<26){ok[i]=1;continue}
   if(g>194||g-b<10||r-g>11&&g-b<33)continue;
   for(const step of [1,w]){
    if(step===1&&(x<d||x+d>=w))continue;

@@ -1,6 +1,90 @@
 (()=>{
 'use strict';
 const {abs,min,max,round,floor,ceil}=Math;
+// Fit each side to a line in the source image. Each path is scored
+// against independent samples so a single bright ornament cannot win.
+function fit(p,W,H,b){
+ const {x,y,w,h}=b;
+ if(b.tip||b.shape==='oval')return b;
+ const k=(x,y)=>4*(min(H-1,max(0,floor(y)))*W+min(W-1,max(0,floor(x))));
+ const diff=(i,j)=>max(abs(p[i]-p[j]),abs(p[i+1]-p[j+1]),abs(p[i+2]-p[j+2]));
+ const mid=k(x+w/2,y+h/2);
+ const gold=b.metal&&p[mid]>154&&p[mid+1]>119&&w>2.5*h;
+ function side(vertical,sign){
+  const len=vertical?h:w,t=vertical?y:x,origin=round((vertical?x:y)+(sign>0?(vertical?w:h):0));
+  const radius=min(12,max(4,round(h*.12)));
+  let best={cost:-Infinity,hit:0};
+  const limit=gold?0:min(6,round(len*.026));
+  for(let tilt=-limit;tilt<=limit;tilt++)for(let d=-radius;d<=radius;d++){
+   let votes=0,sum=0,n=0;
+   const inset=vertical?.23:.15;
+   for(let i=ceil(len*inset);i<len*(1-inset);i+=max(1,floor(len/160))){
+    const a=t+i+.5,r=round(origin+d+tilt*(i/len-.5));
+    const at=q=>vertical?k(r+q*sign,a):k(a,r+q*sign);
+    const jump=diff(at(-.5),at(.5)),wide=diff(at(-1.5),at(1.5));
+    const score=.6*min(75,jump)+.4*min(90,wide);
+    sum+=score;votes+=+(score>=16);n++
+   }
+   const cost=(sum+votes*18)/max(1,n)-abs(d)*1.55-abs(tilt)*.65;
+   if(cost>best.cost)best={cost,hit:votes/max(1,n),pos:origin+d,tilt}
+  }
+  return best
+ }
+ const L=side(true,-1),R=side(true,1),T=side(false,-1),B=side(false,1);
+ const hits=[L,R,T,B].map(s=>s.hit);
+ const width=R.pos-L.pos,height=B.pos-T.pos;
+ if(width<w*.78||height<h*.7||width>w*1.24||height>h*1.32)return;
+ // Reject a box inferred across columns or from an unrelated rule.
+ if(!b.anchors.every(a=>a.w<1.12*(b.r-b.x0)&&a.h<1.22*(b.b-b.y0)))return;
+ if(min(...hits)<.36||hits.reduce((a,c)=>a+c,0)<2.75)return;
+ const next={...b,x:L.pos,y:T.pos,w:width,h:height,tilts:[L.tilt,R.tilt,T.tilt,B.tilt]};
+ const inset=min(1.5,height*.026);
+ if(b.metal){
+  next.x+=inset;next.y+=inset;next.w-=2*inset;next.h-=2*inset
+ }
+ // Require recessed corners on both sides before fitting curved end caps.
+ const corners=[L.pos+2,R.pos-3].map(u=>[T.pos+2,B.pos-3].some(v=>{
+  const i=k(u,v);return p[i]<120||p[i]-p[i+2]<26||diff(mid,i)>95
+ }));
+ if(gold&&corners.every(Boolean)){
+  // A nearby decorative stroke can pull just one end outwards.
+  // Seek a contiguous run of the plate color along its horizontal midline.
+  for(const dir of [-1,1]){
+   const start=dir<0?next.x:next.x+next.w;
+   for(let d=0;d<height*.28;d++){
+    const u=start-dir*d;
+    let votes=0;
+    for(const offset of [-.12,0,.12]){
+     const i=k(u,y+h*(.5+offset));
+     if(p[i]>85&&p[i]>p[i+2]+32&&p[i]>=p[i+1])votes++
+    }
+    if(votes===3){
+     if(dir<0)next.x+=d;
+     next.w-=d;break
+    }
+   }
+  }
+  next.cap=min(height*.25,width*.075);
+  next.rad=min(2,height*.055)
+ }
+ return next
+}
+function contour(g,b){
+ const {x,y,w,h,rad,cap}=b;
+ const [left,right,top,bottom]=b.tilts||[0,0,0,0];
+ if(cap){
+  const mid=y+h/2,d=h*.34,r=x+w;
+  g.moveTo(x+cap,y);g.lineTo(r-cap,y);g.lineTo(r-cap,mid-d);
+  g.bezierCurveTo(r+cap*.32,mid-d*.5,r+cap*.32,mid+d*.5,r-cap,mid+d);
+  g.lineTo(r-cap,y+h);g.lineTo(x+cap,y+h);g.lineTo(x+cap,mid+d);
+  g.bezierCurveTo(x-cap*.32,mid+d*.5,x-cap*.32,mid-d*.5,x+cap,mid-d);
+  g.lineTo(x+cap,y);return
+ }
+ const r=min(rad,h*.45,w*.45);
+ const corners=[[x-left/2,y-top/2],[x+w-right/2,y+top/2],[x+w+right/2,y+h+bottom/2],[x+left/2,y+h-bottom/2]];
+ g.moveTo(x+w/2,y);
+ for(const j of [1,2,3,0])g.arcTo(...corners[j],...corners[(j+1)%4],r)
+}
 function plan(s,l,c,cells){
  const W=c.width,H=c.height,w=min(1050,W),h=round(H*w/W),n=w*h;
  const ctx=Engine.make(w,h).getContext('2d');
@@ -156,7 +240,7 @@ function plan(s,l,c,cells){
   const up=rim(y,-1),down=rim(b,1);
   if(up&&down){a.y-=up;a.b+=down;a.x-=min(6,up);a.r+=min(6,down);a.rad=2}
  }
- return accepted.map(a=>({...a,x:a.x*W/w,y:a.y*H/h,w:(a.r-a.x)*W/w,h:(a.b-a.y)*H/h,rad:a.rad*W/w}))
+ return accepted.map(a=>({...a,x0:a.x,y0:a.y,x:a.x*W/w,y:a.y*H/h,w:(a.r-a.x)*W/w,h:(a.b-a.y)*H/h,rad:a.rad*W/w}))
 }
 // Peel text supports first. The main detector sees their repaired backing,
 // so it cannot absorb them into the parent illustration.
@@ -164,28 +248,24 @@ function lift(c,boxes){
  const W=c.width,H=c.height;
  if(!boxes.length)return;
  const source=c.getContext('2d').getImageData(0,0,W,H).data;
+ boxes=boxes.map(b=>fit(source,W,H,b)).filter(Boolean);
+ if(!boxes.length)return;
  const mask=new Uint16Array(W*H),halo=new Uint8Array(W*H),holes=new Uint8Array(W*H);
  let count=0;
  for(const [idx,b] of boxes.entries()){
   const {x,y,w,h,rad}=b,tip=b.tip||0,mid=y+h/2;
-  const left=max(0,floor(x-tip-2)),top=max(0,floor(y-2)),width=min(W-left,ceil(w+2*tip+5)),height=min(H-top,ceil(h+5));
+  const left=max(0,floor(x-tip-6)),top=max(0,floor(y-6)),width=min(W-left,ceil(w+2*tip+13)),height=min(H-top,ceil(h+13));
   const g=Engine.make(width,height).getContext('2d');g.translate(-left,-top);
   g.beginPath();
   if(tip){
    for(const [u,v] of [[x,y],[x+w,y],[x+w,mid-tip],[x+w+tip,mid],[x+w,mid+tip],[x+w,y+h],[x,y+h],[x,mid+tip],[x-tip,mid],[x,mid-tip]])g.lineTo(u,v)
   }else if(b.shape==='oval')g.ellipse(x+w/2,mid,w/2,h/2,0,0,2*Math.PI);
-  else g.roundRect(x,y,w,h,min(rad,h/2,w/2));
+  else contour(g,b);
   g.closePath();g.fill();
   const a=g.getImageData(0,0,width,height).data;
   for(let i=0;i<width*height;i++)if(a[i*4+3]){
    const j=left+i%width+(top+floor(i/width))*W;
    if(mask[j]||source[4*j+3]!==255)continue;
-   if(b.metal){
-    const u=j%W,v=floor(j/W),edge=min(u-x,x+w-u);
-    const k=4*j;
-    if((edge<w*.14||min(v-y,y+h-v)<h*.16)&&
-       (source[k]<68||source[k]-source[k+2]<25||source[k]+3<source[k+1]))continue;
-   }
    mask[j]=idx+1;halo[j]=a[4*i+3];count++;
    for(let dy=-2;dy<=2;dy++){
     const row=floor(j/W)+dy;if(row>=0&&row<H)holes.fill(1,row*W+max(0,j%W-2),row*W+min(W,j%W+3))
@@ -195,7 +275,7 @@ function lift(c,boxes){
  if(!count||count>.76*W*H)return;
  const healed=PixelOps.heal(source,holes,W,H),bg=source.slice();
  for(let i=0;i<mask.length;i++)if(mask[i]){
-  for(let j=4*i;j<4*i+3;j++)bg[j]=healed[j]
+  for(let j=4*i;j<4*i+3;j++)bg[j]=source[j]+(healed[j]-source[j])*halo[i]/255
  }
  // Raster supports retain texture and alpha. Reserve panel for native OOXML.
  const objects=PixelOps.separate(source,bg,mask,W,H,'object',true,halo);
@@ -210,5 +290,5 @@ function lift(c,boxes){
  }
  return {background:PixelOps.canvas(W,H,bg),objects,error:error/(3*W*H)}
 }
-window.PanelGraph={plan,lift};
+window.PanelGraph={plan,lift,fit};
 })();

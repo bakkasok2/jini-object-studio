@@ -108,6 +108,13 @@ function candidate(mask,W,H,prompt,quality){
  const w=r-l+1,h=b-t+1;
  if(count<n*.0014||count>n*.38||w*h>n*.53||count<w*h*.16||min(w,h)<min(W,H)*.034||max(w/h,h/w)>6||stable<count*.59||quality<.55)return;
  if(prompt.box&&count<(prompt.box[2]-prompt.box[0])*(prompt.box[3]-prompt.box[1])*.15)return;
+ // A high model score may still refer to a neighboring object.
+ if(prompt.box){
+  const [x,y,u,v]=prompt.box.map(round);
+  let inside=0;
+  for(let j=max(t,y);j<min(b,v);j++)for(let i=max(l,x);i<min(r,u);i++)if(mask[j*W+i])inside++;
+  if(inside<min(count,(u-x)*(v-y))*.38)return
+ }
  const data=new Uint8Array(w*h);
  for(let y=0;y<h;y++)data.set(mask.subarray((t+y)*W+l,(t+y)*W+l+w),y*w);
  return {x:l,y:t,w,h,count,data,cluster:prompt.cluster,score:quality+.22*stable/count+(prompt.box?.length?.08:0)}
@@ -151,6 +158,7 @@ async function separate(s,status){
   if(l.type!=='background'&&!(l.type==='object'&&l.bitmap))continue;
   if(inset&&!s.layers.some(a=>a.type==='text'&&a.x>=l.x&&a.y>=l.y&&a.x+a.w<=l.x+l.w&&a.y+a.h<=l.y+l.h))continue;
   let c=l.canvas;
+  const scene=c;
   const W=c.width,H=c.height;
   if(min(W,H)<60||l.rotation||l.rotate)continue;
   const cells=(s.plan?.cells||[]).map(a=>({...a,x:(a.x-l.x)*W/l.w,y:(a.y-l.y)*H/l.h,w:a.w*W/l.w,h:a.h*H/l.h})).filter(a=>a.x>=0&&a.y>=0&&a.x+a.w<=W&&a.y+a.h<=H);
@@ -161,7 +169,7 @@ async function separate(s,status){
    let m,expected=0;
    status('전체 구도 및 반복 설명판 분석');
    try{m=SceneLayout.plan(c,cells)}catch(e){s.trace.push('구도 분석 보류 · '+e.message)}
-   let parts,region;
+   let parts,region,supports=[];
    try{region=RegionGraph.plan(c,m)}catch(e){s.trace.push('배치 분석 보류 · '+e.message)}
    status('글상자별 배경 도형과 연결 관계 검사');
    try{
@@ -173,6 +181,8 @@ async function separate(s,status){
      if(boxes.length){
       const layer=PanelGraph.lift(c,boxes);
       if(!layer)throw Error('도형 재합성 확인 필요');
+      if(layer.objects.length<boxes.length)s.warnings.push('경계가 불확실한 배경 도형 '+(boxes.length-layer.objects.length)+'개 확인');
+      supports=layer.objects;
       const items=layer.objects.map(a=>({...a,bitmap:true,x:l.x+a.x*l.w/W,y:l.y+a.y*l.h/H,w:a.w*l.w/W,h:a.h*l.h/H}));
       c=layer.background;
       pixels=c.getContext('2d').getImageData(0,0,W,H).data;
@@ -201,7 +211,9 @@ async function separate(s,status){
    }
    if(!m?.count){
     status('반복 구조와 연결 범위 계획');
-    const seeds=proposals(c,cells);
+    // Preserve the original silhouette evidence for recognition. Filled
+    // holes left by the panel pass must not create new segmentation cues.
+    const seeds=proposals(scene,cells);
     s.trace.push('분리 전 배치 분석 · '+seeds.scopes.length+'개 영역 후보');
     try{m=AssemblyGraph.plan(seeds,pixels,W,H,cells)}catch(e){s.trace.push('반복 구조 보류 · '+e.message)}
     const layout=ReuseGraph.plan(s,l,W,H,seeds,m);
@@ -212,7 +224,12 @@ async function separate(s,status){
      // An assembly owns all of its interior, including holes. Do not
      // rediscover its spokes or let a competing box trim its silhouette.
      const remaining=m?layout.probes.filter(a=>a.box&&outside(a.box,m.box)):layout.probes;
-     const bag=await find(c,cells,status,remaining);
+     // Reject a second mask on the newly filled footprint of a caption.
+     const bag=(await find(scene,cells,status,remaining)).filter(a=>!supports.some(b=>{
+      const dx=max(0,min(a.x+a.w,b.x+b.w)-max(a.x,b.x));
+      const dy=max(0,min(a.y+a.h,b.y+b.h)-max(a.y,b.y));
+      return dx*dy>.72*a.w*a.h
+     }));
      if(bag.length){
       status("전체 윤곽과 부분 후보 비교");
       const keep=ScopeGraph.bind(ObjectDetail.select(bag,c),layout.groups,W,H,pixels);
