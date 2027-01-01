@@ -70,6 +70,7 @@ function fit(p,W,H,b){
  return next
 }
 function contour(g,b){
+ if(b.path){for(const [x,y] of b.path)g.lineTo(x,y);return}
  const {x,y,w,h,rad,cap}=b;
  const [left,right,top,bottom]=b.tilts||[0,0,0,0];
  if(cap){
@@ -248,7 +249,7 @@ function lift(c,boxes){
  const W=c.width,H=c.height;
  if(!boxes.length)return;
  const source=c.getContext('2d').getImageData(0,0,W,H).data;
- boxes=boxes.map(b=>fit(source,W,H,b)).filter(Boolean);
+ boxes=boxes.map(b=>b.verified?b:fit(source,W,H,b)).filter(Boolean);
  if(!boxes.length)return;
  const mask=new Uint16Array(W*H),halo=new Uint8Array(W*H),holes=new Uint8Array(W*H);
  let count=0;

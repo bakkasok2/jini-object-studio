@@ -16,6 +16,7 @@ async function run(nodes,slide){
 }
 async function process(target,ref,opts,read){
  const options={status:()=>{},summary:()=>'',...opts};
+ let clean;
  const paired=ref&&!ref.flat&&ref.layers.some(l=>l.type==='text'&&l.text?.trim());
  const s={...target,trace:[],warnings:[...(target.warnings||[])],layers:target.layers.map(l=>({...l})),scan:null};
  if(paired){
@@ -52,8 +53,16 @@ async function process(target,ref,opts,read){
    s.trace.push('평균 오차 '+parts.error.toFixed(2));
    if(parts.photo)s.warnings.push('사진 배경 복원 확인')
   }],
-  ['자동 개체 탐색',['기존 개체 보존','재합성 검사'],()=>options.auto,()=>AutoObjects.separate(s,options.status)],
-  ['레이어 확인',['자동 개체 탐색'],()=>true,()=>{
+  ['분리 전 기준 보존',['기존 개체 보존','재합성 검사'],()=>options.auto&&!native,()=>{
+   clean=s.layers[0]?.type==='background'?s.layers[0].canvas:null
+  }],
+  ['자동 개체 탐색',['분리 전 기준 보존'],()=>options.auto,()=>AutoObjects.separate(s,options.status)],
+  ['전체 배치 대조',['자동 개체 탐색'],()=>!!clean,()=>{
+   options.status('설명판과 화면 경계 · 원본 대조');
+   try{ContextGraph.refine(s,clean)}
+   catch(e){s.warnings.push('배치 보정 보류 · '+e.message)}
+  }],
+  ['레이어 확인',['전체 배치 대조'],()=>true,()=>{
    if(!s.layers.length||s.layers.some(l=>!l.canvas||![l.x,l.y,l.w,l.h].every(Number.isFinite)||l.w<=0||l.h<=0))throw Error('레이어 좌표 오류')
   }]
  ],s);
