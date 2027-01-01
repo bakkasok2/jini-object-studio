@@ -95,7 +95,9 @@ function proposals(c,cells){
   if(rings.length>=8)break
  }
  const whole=ObjectDetail.clusters(edge,w,h,k,W,H);
- return [...whole,...rings,...seeds.filter(s=>!whole.some(a=>a.box.every((v,i)=>abs(v-s.box[i])<W*.014))).slice(0,16),...probes.sort((a,b)=>b.rank-a.rank).slice(0,22)]
+ const scopes=ScopeGraph.plan(edge,diff,blocked,w,h,k,W,H);
+ const ordered=[...scopes.filter(s=>s.fill>.26&&!s.panel),...whole,...rings,...seeds.filter(s=>!whole.some(a=>a.box.every((v,i)=>abs(v-s.box[i])<W*.014))).slice(0,16),...probes.sort((a,b)=>b.rank-a.rank).slice(0,22)];
+ ordered.scopes=scopes;return ordered
 }
 function candidate(mask,W,H,prompt,quality){
  const n=W*H;let l=W,t=H,r=0,b=0,count=0,stable=0;
@@ -125,15 +127,17 @@ async function find(c,cells,status,seeds=proposals(c,cells)){
  return bag
 }
 function combine(bag,W,H){
- const n=W*H,ids=new Uint16Array(n);
+ const n=W*H,ids=new Uint16Array(n),owners=new Map();
  let id=0,total=0,area=0;
  for(const a of bag.sort((a,b)=>b.score-a.score)){
   const offset=a.y*W+a.x;
   let overlap=0;
   for(let y=0;y<a.h;y++)for(let x=0;x<a.w;x++)if(a.data[y*a.w+x]&&ids[offset+y*W+x])overlap++;
-  if(overlap>.23*a.count||total+a.count-overlap>n*.66||area+a.w*a.h>3.7*n)continue;
-  total+=a.count-overlap;area+=a.w*a.h;id++;
-  for(let y=0;y<a.h;y++)for(let x=0;x<a.w;x++)if(a.data[y*a.w+x]&&!ids[offset+y*W+x])ids[offset+y*W+x]=id
+  const owner=owners.get(a.scope);
+  if(overlap>(owner && !a.panel ? .76 : .23)*a.count||total+a.count-overlap>n*.66||area+a.w*a.h>3.7*n)continue;
+  total+=a.count-overlap;area+=a.w*a.h;
+  const slot=owner||++id;if(a.scope)owners.set(a.scope,slot);
+  for(let y=0;y<a.h;y++)for(let x=0;x<a.w;x++)if(a.data[y*a.w+x]&&!ids[offset+y*W+x])ids[offset+y*W+x]=slot
  }
  return {mask:ids,photo:true,count:id}
 }
@@ -173,6 +177,7 @@ async function separate(s,status){
    if(!m?.count){
     status('반복 구조와 연결 범위 계획');
     const seeds=proposals(c,cells);
+    s.trace.push('분리 전 배치 분석 · '+seeds.scopes.length+'개 영역 후보');
     try{m=AssemblyGraph.plan(seeds,pixels,W,H,cells)}catch(e){s.trace.push('반복 구조 보류 · '+e.message)}
     if(m)s.trace.push('원형 구조 그래프 · 네 축과 외곽을 한 개체로 통합');
     if(!unavailable)try{
@@ -182,7 +187,7 @@ async function separate(s,status){
      const bag=await find(c,cells,status,remaining);
      if(bag.length){
       status("전체 윤곽과 부분 후보 비교");
-      const keep=ObjectDetail.select(bag,c);
+      const keep=ScopeGraph.bind(ObjectDetail.select(bag,c),m?[]:seeds.scopes,W,H);
       const free=m?keep.filter(a=>outside([a.x,a.y,a.x+a.w,a.y+a.h],m.box)&&a.count>W*H*.014):keep;
       const other=ObjectDetail.group(combine(free,W,H),c,cells);
       if(!m)m=other;
