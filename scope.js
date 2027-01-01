@@ -90,7 +90,30 @@ function plan(edge,diff,blocked,w,h,k,W,H){
 }
 // Commit to a scope before decoding. Bind masks to one planned region
 // only when that region covers the proposal and has strong texture.
-function bind(keep,plans,w,h){
+// Flat OCR repairs can form confident masks. Keep simple silhouettes when
+// the boundary is visible, but reject low-contrast, textureless remnants.
+function supported(a,p,w,h){
+ const hist=new Uint32Array(256),stride=max(1,floor(min(a.w,a.h)/100));
+ let sampled=0,texture=0,rim=0,visible=0;
+ for(let y=0;y<a.h;y+=stride)for(let x=0;x<a.w;x+=stride){
+  const i=y*a.w+x;if(!a.data[i])continue;
+  const u=x+a.x,v=y+a.y,k=(v*w+u)*4;
+  hist[round((p[k]+2*p[k+1]+p[k+2])/4)]++;sampled++;
+  if(x+1<a.w&&a.data[i+1]&&max(abs(p[k]-p[k+4]),abs(p[k+1]-p[k+5]),abs(p[k+2]-p[k+6]))>21)texture++;
+  for(const d of [-stride,stride]){
+   if(u+d<0||u+d>=w||x+d>=0&&x+d<a.w&&a.data[i+d])continue;
+   rim++;
+   if(max(abs(p[k]-p[k+d*4]),abs(p[k+1]-p[k+d*4+1]),abs(p[k+2]-p[k+d*4+2]))>55)visible++
+  }
+ }
+ if(!sampled)return false;
+ let l=0,r=255,tail=sampled*.05;
+ while(l<255&&(tail-=hist[l])>0)l++;
+ tail=sampled*.05;
+ while(r>0&&(tail-=hist[r])>0)r--;
+ return r-l>=38||texture>sampled*.025||visible>rim*.75
+}
+function bind(keep,plans,w,h,p){
  const anchors=plans.filter(p=>p.fill>.26&&p.count>100);
  for(const a of keep){
   let best=0;
@@ -104,6 +127,7 @@ function bind(keep,plans,w,h){
   if(a.scope)a.score+=.42*best
  }
  return keep.filter(a=>{
+  if(!supported(a,p,w,h))return false;
   if(a.scope)return true;
   // Reject a competing wide mask across two independent frames.
   let hits=0;

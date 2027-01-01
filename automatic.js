@@ -187,7 +187,7 @@ async function separate(s,status){
      const bag=await find(c,cells,status,remaining);
      if(bag.length){
       status("전체 윤곽과 부분 후보 비교");
-      const keep=ScopeGraph.bind(ObjectDetail.select(bag,c),m?[]:seeds.scopes,W,H);
+      const keep=ScopeGraph.bind(ObjectDetail.select(bag,c),m?[]:seeds.scopes,W,H,pixels);
       const free=m?keep.filter(a=>outside([a.x,a.y,a.x+a.w,a.y+a.h],m.box)&&a.count>W*H*.014):keep;
       const other=ObjectDetail.group(combine(free,W,H),c,cells);
       if(!m)m=other;
