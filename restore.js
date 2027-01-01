@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const {min,max,abs,ceil,floor}=Math;
-  function split(c,{mask,plane,photo,refined,graphic},cells=[]){
+  function split(c,{mask,plane,photo,refined,graphic},cells=[],polish=true){
     const w=c.width,h=c.height,n=w*h;
     if(!n||mask?.length!==n||(plane&&plane.length!==4*n))
       throw Error('개체 마스크와 슬라이드 크기가 다릅니다.');
@@ -123,6 +123,7 @@
         halo[i]=max(1,Math.round(opacity))
       }
     }
+    const audit=refined&&halo&&polish?ReuseGraph.refine(src,bg,replacement,ids,halo,w,h):null;
     const objects=ops.separate(src,bg,ids,w,h,'object',true,halo);
     const background=ops.canvas(w,h,bg);
     // 실제 브라우저의 알파 합성 및 양자화까지 포함해 원본과 비교한다.
@@ -139,7 +140,7 @@
     }
     const error=sum/(3*n);
     if(peak>4||sum>count*3)throw Error('분리 후 원본과 색 차이가 커서 개체 분리를 보류했습니다.');
-    return {background,objects,error};
+    return {background,objects,error,audit};
   }
   window.JiniRestore=Object.freeze({split});
 })();

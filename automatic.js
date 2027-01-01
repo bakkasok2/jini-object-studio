@@ -155,7 +155,7 @@ async function separate(s,status){
    const pixels=c.getContext('2d').getImageData(0,0,W,H).data;
    let clear=false;for(let i=3;i<pixels.length;i+=64)if(pixels[i]<245){clear=true;break}
    if(clear)continue;
-   let m;
+   let m,expected=0;
    status('전체 구도 및 반복 설명판 분석');
    try{m=SceneLayout.plan(c,cells)}catch(e){s.trace.push('구도 분석 보류 · '+e.message)}
    let parts;
@@ -179,15 +179,18 @@ async function separate(s,status){
     const seeds=proposals(c,cells);
     s.trace.push('분리 전 배치 분석 · '+seeds.scopes.length+'개 영역 후보');
     try{m=AssemblyGraph.plan(seeds,pixels,W,H,cells)}catch(e){s.trace.push('반복 구조 보류 · '+e.message)}
+    const layout=ReuseGraph.plan(s,l,W,H,seeds,m);
+    expected=layout.expected;
+    status(expected?'전체 배치 · '+expected+'개 그림 범위 우선 검사':'독립 그림과 연결부 탐색');
     if(m)s.trace.push('원형 구조 그래프 · 네 축과 외곽을 한 개체로 통합');
     if(!unavailable)try{
      // An assembly owns all of its interior, including holes. Do not
      // rediscover its spokes or let a competing box trim its silhouette.
-     const remaining=m?seeds.filter(a=>a.box&&outside(a.box,m.box)):seeds;
+     const remaining=m?layout.probes.filter(a=>a.box&&outside(a.box,m.box)):layout.probes;
      const bag=await find(c,cells,status,remaining);
      if(bag.length){
       status("전체 윤곽과 부분 후보 비교");
-      const keep=ScopeGraph.bind(ObjectDetail.select(bag,c),m?[]:seeds.scopes,W,H,pixels);
+      const keep=ScopeGraph.bind(ObjectDetail.select(bag,c),layout.groups,W,H,pixels);
       const free=m?keep.filter(a=>outside([a.x,a.y,a.x+a.w,a.y+a.h],m.box)&&a.count>W*H*.014):keep;
       const other=ObjectDetail.group(combine(free,W,H),c,cells);
       if(!m)m=other;
@@ -201,7 +204,20 @@ async function separate(s,status){
    status('배경 복원 및 개체 재합성 검사');
    if(!m?.count)m=JiniMasks.plan(c,cells);
    const protectedCells=m.kind?cells.filter(b=>b.w*b.h<W*H*.016&&cells.length>=6):cells;
-   parts??=JiniRestore.split(c,m,protectedCells);
+   if(!expected&&m.kind)expected=m.count;
+   if(!parts){
+    const original=()=>JiniRestore.split(c,m,protectedCells,false);
+    try{parts=JiniRestore.split(c,m,protectedCells)}catch(err){
+     if(!m.refined)throw err;
+     parts=original();s.trace.push('경계 보정 검증 실패 · 보정 전으로 복귀')
+    }
+    if(parts.audit){
+     const a=parts.audit;
+     s.trace.push('테두리 '+a.tested+'픽셀 검사 · '+a.changed+'픽셀 보정 · 잔상 지표 '+a.before+' → '+a.after);
+     if(a.risk>max(32,a.tested*.13))s.warnings.push('그림 가장자리 확인 권장')
+    }
+   }
+   if(expected&&parts.objects.length<expected)s.warnings.push('그림 범위 확인 · 예상 '+expected+'개, 추출 '+parts.objects.length+'개');
    if(!Number.isFinite(parts.error)||parts.error>2)throw Error('재합성 오차 초과');
    if(!parts.objects.length)continue;
    const items=parts.objects.map((a,i)=>({...a,bitmap:true,name:parts.objects[i].name&&!a.name.startsWith('개체 ')?a.name:m.kind?m.kind+' '+(i+1):'자동 개체 '+(added+i+1),x:l.x+a.x*l.w/W,y:l.y+a.y*l.h/H,w:a.w*l.w/W,h:a.h*l.h/H}));
