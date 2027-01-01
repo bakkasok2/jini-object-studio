@@ -94,6 +94,20 @@ function build(c,prior){
    node((kind==='callout'?'연결 설명판 ':l<w/2?'왼쪽 카드 ':'오른쪽 카드 ')+(i%family.rows.length+1),paths);
    centers.push([l,r,t,b])
   }
+  if(kind==='paired'){
+   for(let j=0;j<family.rows.length;j++){
+    const [,a,t,b]=family.cards[j],[z]=family.cards[j+family.rows.length];
+    const cy=(t+b)/2,dy=(b-t)*.2,L=a+2,R=z-2;
+    if(R-L<dy*3)continue;
+    const top=axis(L+dy,cy-dy,R-L-2*dy,false,6),bottom=axis(L+dy,cy+dy,R-L-2*dy,false,6);
+    if(min(top[1],bottom[1])<.55){
+     if(family.measured||j<3||graph.length<family.cards.length+j)continue;
+     top[0]=cy-dy;bottom[0]=cy+dy
+    }
+    const tip=dy*.55;
+    node('가운데 명판 '+(j+1),[[[L,cy],[L+tip,top[0]],[R-tip,top[0]],[R,cy],[R-tip,bottom[0]],[L+tip,bottom[0]]]],[],0)
+   }
+  }
   if(kind==='radial'){
    const [L,R,T,B]=family.cards[0],X=family.cards[2][0],D=family.cards[1][2];
    const cx=(R+X)/2,cy=(B+D)/2;
@@ -164,7 +178,7 @@ function plan(c,prior){
   for(let i=0;i<n;i++)if(!mask[i]&&pixels[4*i+3]){
    mask[i]=index+1;alpha[i]=pixels[4*i+3];size++
   }
-  if(size<n*.012)return
+  if(size<n*(node.name.startsWith('가운데 명판')?.002:.012))return
  }
  return {...scene,mask,alpha,count:graph.length,kind:({paired:'좌우 비교형',callout:'지도와 설명판',radial:'중앙 연결형'})[kind]||'중앙 장식형',family:kind}
 }

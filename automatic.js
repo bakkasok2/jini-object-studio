@@ -147,20 +147,45 @@ function outside([x,y,r,b],[l,t,right,bottom]){
 async function separate(s,status){
  let added=0;
  for(const l of [...s.layers]){
-  if(l.type!=='background'&&!(l.type==='object'&&l.bitmap&&l.w*l.h>s.w*s.h*.48))continue;
-  const c=l.canvas,W=c.width,H=c.height;
+  const inset=l.type==='object'&&l.bitmap&&l.w*l.h<=s.w*s.h*.48;
+  if(l.type!=='background'&&!(l.type==='object'&&l.bitmap))continue;
+  if(inset&&!s.layers.some(a=>a.type==='text'&&a.x>=l.x&&a.y>=l.y&&a.x+a.w<=l.x+l.w&&a.y+a.h<=l.y+l.h))continue;
+  let c=l.canvas;
+  const W=c.width,H=c.height;
   if(min(W,H)<60||l.rotation||l.rotate)continue;
   const cells=(s.plan?.cells||[]).map(a=>({...a,x:(a.x-l.x)*W/l.w,y:(a.y-l.y)*H/l.h,w:a.w*W/l.w,h:a.h*H/l.h})).filter(a=>a.x>=0&&a.y>=0&&a.x+a.w<=W&&a.y+a.h<=H);
   try{
-   const pixels=c.getContext('2d').getImageData(0,0,W,H).data;
+   let pixels=c.getContext('2d').getImageData(0,0,W,H).data;
    let clear=false;for(let i=3;i<pixels.length;i+=64)if(pixels[i]<245){clear=true;break}
    if(clear)continue;
    let m,expected=0;
    status('전체 구도 및 반복 설명판 분석');
    try{m=SceneLayout.plan(c,cells)}catch(e){s.trace.push('구도 분석 보류 · '+e.message)}
-   let parts;
+   let parts,region;
+   try{region=RegionGraph.plan(c,m)}catch(e){s.trace.push('배치 분석 보류 · '+e.message)}
+   status('글상자별 배경 도형과 연결 관계 검사');
    try{
-    const region=RegionGraph.plan(c,m);
+    // Structured card graphs already own their individual supports.
+    if(!region?.family){
+     let boxes=PanelGraph.plan(s,l,c,cells);
+     if(region)boxes=boxes.filter(a=>a.y>H*.58&&a.y+a.h<H*.83&&a.w>W*.25&&a.w<W*.47)
+       .map(a=>({...a,x:a.x-W*.005,y:a.y-H*.008,w:a.w+W*.01,h:a.h+H*.016,tip:H*.039}));
+     if(boxes.length){
+      const layer=PanelGraph.lift(c,boxes);
+      if(!layer)throw Error('도형 재합성 확인 필요');
+      const items=layer.objects.map(a=>({...a,bitmap:true,x:l.x+a.x*l.w/W,y:l.y+a.y*l.h/H,w:a.w*l.w/W,h:a.h*l.h/H}));
+      c=layer.background;
+      pixels=c.getContext('2d').getImageData(0,0,W,H).data;
+      if(region)region.raw.data.set(pixels);
+      else m=SceneLayout.plan(c,cells);
+      l.canvas=c;
+      s.layers.splice(s.layers.indexOf(l)+1,0,...items);
+      added+=items.length;s.trace.push('텍스트 배경 도형 · '+items.length+'개 영역 계획')
+     }
+    }
+   }catch(e){s.warnings.push('텍스트 배경 확인 · '+e.message)}
+   if(inset)continue;
+   try{
     if(region){
      status('경계 추적 및 연결 관계 확인');
      const result=RegionGraph.split(region);
