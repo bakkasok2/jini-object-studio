@@ -14,7 +14,7 @@ async function run(nodes,slide){
   done.add(key)
  }
 }
-async function process(target,ref,opts,read){
+async function process(target,ref,opts,read,tilt){
  const options={status:()=>{},summary:()=>'',...opts};
  let clean;
  const paired=ref&&!ref.flat&&ref.layers.some(l=>l.type==='text'&&l.text?.trim());
@@ -62,7 +62,11 @@ async function process(target,ref,opts,read){
    try{ContextGraph.refine(s,clean)}
    catch(e){s.warnings.push('배치 보정 보류 · '+e.message)}
   }],
-  ['레이어 확인',['전체 배치 대조'],()=>true,()=>{
+  ['분리본 문자 대조',['전체 배치 대조'],()=>options.auto&&options.ocr&&options.ai!==false,async()=>{
+   try{await JiniVision.inspectRaster(s,options.status,tilt)}
+   catch(e){s.warnings.push('잔여 문자 검사 미완료 · '+e.message)}
+  }],
+  ['레이어 확인',['분리본 문자 대조'],()=>true,()=>{
    if(!s.layers.length||s.layers.some(l=>!l.canvas||![l.x,l.y,l.w,l.h].every(Number.isFinite)||l.w<=0||l.h<=0))throw Error('레이어 좌표 오류')
   }]
  ],s);

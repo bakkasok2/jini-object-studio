@@ -123,7 +123,7 @@ function tiltedLayers(card){
   return {x:x+(w-ww)/2,y:y+(h-hh)/2,w:ww,h:hh,canvas,name:text.slice(0,40),text,type:'text',needsReview:true,tiltBox:{w,h,ww,hh},format:{color:a.color,family:a.family||'JiniSans',size,weight:a.weight||700,align:'center',rotation:a.rotation,baseW:w,baseH:h,lineHeight:step}}
  })
 }
-async function process(s,ref,options){return JiniFlow.process(s,ref,options,readFlat)}
+async function process(s,ref,options){return JiniFlow.process(s,ref,options,readFlat,tiltedLayers)}
 async function readFlat(s,{status,ocr,summary,mixed,ai=true,rerun=false}){
  flatten(s);
  s.trace??=[];s.trace.push('글상자 보존');
